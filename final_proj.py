@@ -10,7 +10,7 @@ class SCO_SVM():
 	def _update_coord(self, l):
 		kll = self.kernel(self.X[l],self.X[l])
 
-		# slope is 1 in this case and maximizing objective will be done when alpha is C
+		# slope is -1 in this case and minimizing objective will be done when alpha is C
 		if kll == 0:
 			return self.C
 
@@ -87,26 +87,26 @@ class SMO_SVM():
 		for i in range(len(self.alpha)):
 			classify = self._classify_point(i)
 			if classify[0]:
-				Increasing.append([self.res[i]])
+				Increasing.append((self.res[i],i))
 			if classify[1]:
-				Decreasing.append([self.res[i]])
+				Decreasing.append((self.res[i],i))
 		
 		heapq.heapify_max(Increasing)
 		heapq.heapify(Decreasing)
 
 		return (Increasing[0], Decreasing[0])
 
-	def _update_residuals(self, l, m, dal, dam, db, kll, kmm, klm):
+	def _update_residuals(self, l, m, dal, dam, kll, kmm, klm):
 		#compute update for lth and mth residual since the kernel evaluation was performed previously
 
-		self.res[l] = self.res[l]-self.y[l]*kll*dal-self.y[m]*klm*dam-db
-		self.res[m] = self.res[m]-self.y[l]*klm*dal-self.y[m]*kmm*dam-db
+		self.res[l] = self.res[l]-self.y[l]*kll*dal-self.y[m]*klm*dam
+		self.res[m] = self.res[m]-self.y[l]*klm*dal-self.y[m]*kmm*dam
 
 		for i in range(len(self.res)):
 			if i == l or i == m:
 				continue
 
-			self.res[i] = self.res[i] - self.y[l]*self.kernel(self.X[i],self.X[l])*dal-self.y[m]*self.kernel(self.X[i],self.X[m])*dam-db
+			self.res[i] = self.res[i] - self.y[l]*self.kernel(self.X[i],self.X[l])*dal-self.y[m]*self.kernel(self.X[i],self.X[m])*dam
 	
 	def _init_residuals(self):
 		self.res = np.zeros(len(self.alpha))
@@ -115,10 +115,20 @@ class SMO_SVM():
 			for j in range(len(self.res)):
 				s += self.alpha[j]*self.y[j]*self.kernel(self.X[i], self.X[j])
 			
-			self.res[i] = self.y[i] - s - b
+			self.res[i] = self.y[i] - s - self.b
 
 
 	def _update_pair(self, l , m):
+
+		#Compute the feasible bounds for the update step
+		a = self.y[m]*self.y[l]*self.alpha[m]+self.alpha[l]
+
+		b = self.alpha[l]+self.y[m]*self.y[l]*(self.alpha[m]-self.C)
+
+		L = max(0, min(a,b))
+		H = min(self.C, max(a,b))
+
+
 		numerator = self.y[l]*(self.res[l]-self.res[m])
 
 		kll = self.kernel(self.X[l],self.X[l])
@@ -127,21 +137,46 @@ class SMO_SVM():
 
 		denominator = kll+kmm-2*klm
 
-		#TODO handle case where denominator is 0
+		#Check the special case where the denominator would be 0
+		if denominator == 0:
+			g = -self.y[l]*(self.res[l]-self.res[m])
+
+			if g < 0:
+				alpha_l_p = H
+				alpha_m_p = self.alpha[m] + self.y[m]*self.y[l]*self.alpha[l]-self.y[m]*self.y[l]*alpha_l_p
+				return (alpha_l_p, alpha_m_p, kll, kmm, klm)
+			elif g > 0 :
+				alpha_l_p = L
+				alpha_m_p = self.alpha[m] + self.y[m]*self.y[l]*self.alpha[l]-self.y[m]*self.y[l]*alpha_l_p
+				return (alpha_l_p, alpha_m_p, kll, kmm, klm)
+			else:
+				return (self.alpha[l], self.alpha[m], kll, kmm, klm)
+			
 
 		alpha_l_p = self.alpha[l] + numerator/denominator
 
-		a = self.y[m]*self.y[l]*self.alpha[m]+self.alpha[l]
-
-		b = self.alpha[l]+self.y[m]*self.y[l]*(self.alpha[m]-C)
-
-		L = max(0, min(a,b))
-		H = min(C, max(a,b))
-
+		
 		alpha_l_p = min(H,max(L,alpha_l_p))
 		alpha_m_p = self.alpha[m] + self.y[m]*self.y[l]*self.alpha[l]-self.y[m]*self.y[l]*alpha_l_p
 		return (alpha_l_p, alpha_m_p, kll, kmm, klm)
+	
+	def _compute_b(self):
+		#We need to check for any alpha values between 0 and C
+		num = 0
+		b = 0
 
+		for i in range(len(self.alpha)):
+			if self.alpha[i] > 0 and self.alpha[i] < self.C:
+				num += 1
+				b += self.res[i]
+
+		#Case where no free support vectors found will be bounded by the increasing/decreasing candidates
+		#Return the midpoint of the bounds
+		if num == 0:
+			coord1, coord2 = self._get_optimal_pair()
+			return (coord1[0] + coord2[0]) / 2
+
+		return b/num
 
 	def fit(self, X, y, kernel, C = 1):
 		self.kernel = kernel
@@ -166,19 +201,29 @@ class SMO_SVM():
 
 			alpha_l_p, alpha_m_p, kll, kmm, klm = self._update_pair(l,m)
 
-			dal = self.alpha_l_p - self.alpha[l]
-			dam = self.alpha_m_p - self.alpha[m]
-
-			#TODO Implement update for b
-			#TODO Check the update actually moves alpha l and alpha m
+			dal = alpha_l_p - self.alpha[l]
+			dam = alpha_m_p - self.alpha[m]
 
 			self.alpha[l] = alpha_l_p
 			self.alpha[m] = alpha_m_p
-			self._update_residuals(l,m,dal,dam,0,kll,kmm,klm)
+			self._update_residuals(l,m,dal,dam,kll,kmm,klm)
+		
+		self.b = self._compute_b()
 
 	def predict(self, x):
-		#TODO implement the 
-		pass
+		s = 0
+
+		for i in range(len(self.alpha)):
+			#Small optimization to avoid unecessary kernel evaluations when alpha is 0 anyway
+			if self.alpha[i] == 0:
+				continue
+			s += self.alpha[i]*self.y[i]*self.kernel(self.X[i],x)
+		
+		result = s + self.b
+		if result >= 0:
+			return 1
+		else:
+			return -1
 
 class PROJ_SVM():
 
