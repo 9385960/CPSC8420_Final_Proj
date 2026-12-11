@@ -228,19 +228,66 @@ class SMO_SVM():
 class PROJ_SVM():
 
 	def __init__(self, max_iterations = 1000, tol = 1e-4):
-		pass
+		self.max_iterations = max_iterations
+		self.tol = tol
 
-	def _compute_gradient(self):
-		pass
+	def _compute_gradient(self, Q, alpha):
+		grad = Q@alpha - 1
+		return grad
 
-	def _project_gradient(self):
-		pass
+	def _project_gradient(self, z, nu):
+		shifted = z - nu*self.y
+		candidate = np.clip(shifted, 0, self.C)
+		residual = np.dot(candidate, self.y)
 
-	def _bisection(self):
-		pass
+		return candidate, residual
 
-	def fit(self):
-		pass
+	def _bisection(self, z, tol = 1e-10):
+		#initialize bounds
+		#use a label mask
+		y = self.y
+		c = self.C
+		nu_min = min(z[y == 1].min() - c, (-z[y == -1]).min())
+		nu_max = max(z[y == 1].max(), (c - z[y == -1]).max())
+		max_iterations = 1000
+
+		for i in range(max_iterations):
+			nu = (nu_min + nu_max)/2
+			candidate, residual = self._project_gradient(z, nu)
+
+			if abs(residual) < tol:
+				return candidate
+
+			if residual > 0:
+				nu_min = nu
+			else:
+				nu_max = nu
+
+		raise RuntimeError("Bisection failed to converge")
+
+	def fit(self, X, y, kernel, C = 1):
+		self.X = X
+		self.y = np.asarray(y)
+		self.kernel = kernel
+		self.C = C
+
+		n = len(self.y)
+		Q = np.zeros((n,n))
+		for i in range(n):
+			for j in range(n):
+				Q[i,j] = self.y[i]*self.y[j]*kernel(X[i], X[j])
+
+		#make step size depend on Q
+		L = np.linalg.eigvalsh(Q)[-1]
+		eta = 1.0 / L if L > 0 else 1.0
+
+		alpha = np.zeros(n)
+		for i in range(self.max_iterations):
+			z = alpha - eta * self._compute_gradient(Q, alpha)
+			alpha = self._bisection(z)
+
+		self.alpha = alpha
+
 
 	def predict(self):
 		pass
