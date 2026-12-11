@@ -227,9 +227,10 @@ class SMO_SVM():
 
 class PROJ_SVM():
 
-	def __init__(self, max_iterations = 1000, tol = 1e-4):
+	def __init__(self, max_iterations = 1000, tol = 1e-4, accelerated = False):
 		self.max_iterations = max_iterations
 		self.tol = tol
+		self.accelerated = accelerated
 
 	def _compute_gradient(self, Q, alpha):
 		grad = Q@alpha - 1
@@ -282,9 +283,24 @@ class PROJ_SVM():
 		eta = 1.0 / L if L > 0 else 1.0
 
 		alpha = np.zeros(n)
+		p = alpha
+		t = 1.0
 		for i in range(self.max_iterations):
-			z = alpha - eta * self._compute_gradient(Q, alpha)
-			alpha = self._bisection(z)
+			z = p - eta * self._compute_gradient(Q, p)
+			next_alpha = self._bisection(z)
+			if self.accelerated:
+				change = next_alpha - alpha
+				if np.dot(p - next_alpha, change) > 0:
+					#restart from the projected point
+					t = 1.0
+					p = next_alpha
+				else:
+					next_t = (1 + np.sqrt(1 + 4*t*t))/2
+					p = next_alpha + ((t - 1)/next_t)*change
+					t = next_t
+			else:
+				p = next_alpha
+			alpha = next_alpha
 
 		self.alpha = alpha
 
