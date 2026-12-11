@@ -236,6 +236,9 @@ class PROJ_SVM():
 	def _project_gradient(self):
 		pass
 
+	def _bisection(self):
+		pass
+
 	def fit(self):
 		pass
 
